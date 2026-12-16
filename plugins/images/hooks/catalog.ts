@@ -21,7 +21,8 @@ const sourceKey = (source: Source) => ('data' in source ? source.data : `file:${
 async function loadHistory($: EngineInterface): Promise<History> {
   const messages = await $.session.messages({ as: 'api' }).catch(() => [])
   const cwd = await $.session.root().catch(() => '')
-  const index = historyIndex(messages, cwd)
+  const home = await $.env.get('HOME').catch(() => undefined)
+  const index = historyIndex(messages, cwd, home)
   const numbers = new Map<string, number>()
   for (const sources of index.values()) {
     for (const source of sources) if (!numbers.has(sourceKey(source))) numbers.set(sourceKey(source), numbers.size + 1)
