@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 (2026-12-16)
+
+- Renamed: the mod is `images`, in the marketplace `claude-images`. It continues STiXzoOR/claude-inline-images 0.3.0.
+- Claude is told you see the images. A section of the system prompt says they are drawn in the transcript and numbered; before, Claude could answer that it had no way to show one.
+- A tool, `show_image`, with which Claude shows you an image file under its call without reading it. It comes back on `--resume`.
+- Inside tmux and over ssh, a picture whose PNG is past 2 MiB is sent as a smaller PNG of the whole picture instead of the 480-pixel copy.
+- The lightbox takes the arrows, vim's `h` `j` `k` `l`, `+`, `-` and `0` with no click on the picture: left and right step through the pictures at fit and pan once zoomed in.
+- Zooming and panning answer at once: the part in view is drawn from the small pixel copy, blurred, while ImageMagick makes the sharp crop, which then takes its place. Before, nothing moved until the crop and the navigator were both made.
+- A letter the lightbox has no use for no longer lands in the prompt and takes the keyboard away.
+- The navigator follows the zoom: it is drawn at every step from the small pixel copy, with no program run. Before, ImageMagick made it after the crop, so its box trailed the view, and inside tmux it was not drawn at all (it was sent as a file name).
+- The lightbox removes its crops when it closes. Each zoom or pan step wrote about 2 MB that stayed for a week.
+- The file a pasted image is written to for decoding is removed once decoded.
+- `/image <path>` opens an image file in the lightbox.
+- The lightbox looks tidier: the picture is centred in its room, the zoom is in Claude's orange once in, the keys are one centred row that drops its last entries where the pane is narrow, and `sharpening…` shows while a crop is made.
+- The cache directory is readable by you alone (mode 700).
+- A decode that runs out of time no longer turns ImageMagick off for the rest of the session.
+- Needs Claude Code 2.1.333 or later, for the key hook and for removing files.
+- The hooks module is split by job: `decode`, `catalog`, `draw`, `rows`, `pane`, with `register` holding only the hooks.
+
 ## 0.3.0 (2026-11-19)
 
 - A lightbox. `/image N`, `/image` for the latest, or a click on a picture's caption opens it in a pane: step through the conversation's pictures, zoom up to 8×, pan, or hand one to the system viewer.

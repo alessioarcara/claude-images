@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-const PLUGIN = 'inline-images'
+const PLUGIN = 'images'
 const VIEWPORT = { columns: 100, rows: 40 }
 const TMP = '/tmp/test-tmp'
 // A 2x2 picture, red on the left and blue on the right.
@@ -40,8 +40,15 @@ type World = {
   cropFails?: number
   /** Asked before each crop: a promise holds it until it resolves. */
   cropGate?: () => Promise<void> | undefined
+  /** The size of every PNG on disk, in bytes. */
+  pngSize?: number
+  /** How many decodes ImageMagick is cut off in, as one that ran out of time, before they work. */
+  decodeTimeouts?: number
 }
 type Run = { argv: readonly string[]; stdin?: string }
+
+// What the mock file system hands back for a picture's smaller copy.
+const FIT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 
 const ok = (stdout = '') => ({
   value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -50,7 +57,7 @@ const failed = { value: { exitCode: 1, stdout: '', stderr: 'no', isStdoutTruncat
 
 const world = (
   on: On,
-  { terminal = 'WarpTerminal', hasMagick = true, canDecode = true, history = [], env = {}, png = PNG, decoded = '2 2 2 2', cropFails = 0, cropGate }: World = {},
+  { terminal = 'WarpTerminal', hasMagick = true, canDecode = true, history = [], env = {}, png = PNG, decoded = '2 2 2 2', cropFails = 0, cropGate, pngSize = 10, decodeTimeouts = 0 }: World = {},
 ) => {
   const runs: Run[] = []
   const files = new Map<string, string>()
@@ -58,6 +65,7 @@ const world = (
 
   opened.length = 0
   openedWith.length = 0
+  removed.length = 0
   // The test kit draws no panes: answer opens and closes as a surface placing them.
   on('ui.open', ($, e) => {
     opened.push(e.id)
@@ -66,9 +74,12 @@ const world = (
   })
   on('ui.close', () => ({ value: undefined }))
   let failsLeft = cropFails
+  let timeoutsLeft = decodeTimeouts
   on('process.run', async ($, e) => {
-    runs.push({ argv: e.argv, stdin: e.init?.stdin })
     const [command] = e.argv
+    // The one question whether ImageMagick is installed is not among the runs a test counts.
+    if (command === 'magick' && e.argv[1] === '-version') return hasMagick ? ok('Version: ImageMagick 7.1.2') : { deny: 'magick: command not found' }
+    runs.push({ argv: e.argv, stdin: e.init?.stdin })
     if (command === 'magick') {
       if (!hasMagick) return { deny: 'magick: command not found' }
       if (!canDecode) return failed
@@ -80,6 +91,10 @@ const world = (
         await cropGate?.()
         // A crop prints only its pixel copy's size.
         return ok('2 2')
+      }
+      if (timeoutsLeft > 0) {
+        timeoutsLeft--
+        return { deny: 'timed out' }
       }
       return ok(decoded)
     }
@@ -93,14 +108,19 @@ const world = (
     files.set(e.path, e.text)
     return { value: undefined }
   })
+  on('fs.remove', ($, e) => {
+    removed.push(e.path)
+    return { value: undefined }
+  })
   on('fs.read', ($, e) => {
+    if (e.path.endsWith('.fit.png')) return { value: { base64: FIT_PNG } }
     if (e.path.endsWith('.rgba')) return { value: { base64: LEFT_RED.toBase64() } }
     if (e.path.endsWith('.bmp')) return { value: { base64: leftRedBmp().toBase64() } }
     if (e.path.endsWith('.png')) return { value: { base64: png } }
     const text = files.get(e.path)
     return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
   })
-  on('fs.stat', () => ({ value: { kind: 'file', size: 10, mtimeMs: 1, isLink: false } }))
+  on('fs.stat', ($, e) => ({ value: { kind: 'file', size: e.path.endsWith('.png') ? pngSize : 10, mtimeMs: 1, isLink: false } }))
   // Like the engine, every read hands back fresh copies of the messages.
   on('session.messages', () => ({ value: structuredClone(history) as never }))
   on('ui.render', ($, e) => {
@@ -181,7 +201,7 @@ test('writes pasted image bytes to a file and hands magick its path', async ($, 
   const magick = runs.find(run => run.argv[0] === 'magick')
   expect(write?.argv.slice(0, 3)).toEqual(['sh', '-c', 'base64 -d >"$1"'])
   expect(write?.stdin).toBe('AAAA')
-  expect(write?.argv[4]).toMatch(/\/claude-inline-images\/[0-9a-f]+\.src$/)
+  expect(write?.argv[4]).toMatch(/\/claude-images\/[0-9a-f]+\.src$/)
   expect(magick?.argv[1]).toBe(write?.argv[4])
   expect(magick?.stdin).toBeUndefined()
 })
@@ -214,7 +234,7 @@ test('draws real pixels where Claude Code draws pictures, as in Ghostty', async 
 
   const source = (await ui.find({ type: 'Image' }))?.props.source as { file?: string; format?: string } | undefined
   expect(source?.format).toBe('png')
-  expect(source?.file).toMatch(/\/claude-inline-images\/[0-9a-f]+\.png$/)
+  expect(source?.file).toMatch(/\/claude-images\/[0-9a-f]+\.png$/)
 })
 
 // A file name draws only where the terminal can open the file. Inside tmux a
@@ -240,14 +260,44 @@ test('sends the picture itself over ssh', async ($, on) => {
   expect((await ui.find({ type: 'Image' }))?.props.source).toEqual({ png: PNG })
 })
 
-test('sends the small pixel copy when the PNG is past the 2 MiB an Image takes', async ($, on) => {
-  // 2,800,000 base64 characters are 2,100,000 bytes, just past 2 MiB.
+test('sends the small pixel copy when the PNG is past the 1.5 MiB one Image is sent, and has no smaller copy', async ($, on) => {
+  // 2,800,000 base64 characters are 2,100,000 bytes.
   world(on, { terminal: 'tmux', env: { ...FORCED, TMUX: '/tmp/tmux-0/default,1,0' }, png: 'A'.repeat(2_800_000) })
   await pasted($, UUID)
 
   const ui = await mountPrompt($)
 
   expect((await ui.find({ type: 'Image' }))?.props.source).toEqual({ rgba: LEFT_RED.toBase64(), width: 2, height: 2 })
+})
+
+test('sends a smaller PNG of the whole picture when its own is past the 1.5 MiB one Image is sent', async ($, on) => {
+  // 2,100,000 bytes keep 1,572,864 * 0.8 / 2,100,000 = 0.5992 of their pixels: 77% a side.
+  const runs = world(on, { terminal: 'tmux', env: { ...FORCED, TMUX: '/tmp/tmux-0/default,1,0' }, png: 'A'.repeat(2_800_000), pngSize: 2_100_000 })
+  await pasted($, UUID)
+
+  const ui = await mountPrompt($)
+
+  expect((await ui.find({ type: 'Image' }))?.props.source).toEqual({ png: FIT_PNG })
+  const resize = runs.find(run => run.argv[0] === 'magick' && run.argv.at(-1)?.endsWith('.fit.png'))
+  expect(resize?.argv.slice(2, 4)).toEqual(['-resize', '77%'])
+})
+
+test('makes no smaller copy for a terminal on this machine, which opens the file', async ($, on) => {
+  const runs = world(on, { terminal: 'ghostty', pngSize: 2_100_000 })
+  await pasted($, UUID)
+
+  await mountPrompt($)
+
+  expect(runs.some(run => run.argv.at(-1)?.endsWith('.fit.png'))).toBe(false)
+})
+
+test('removes the file it wrote a pasted image to, once decoded', async ($, on) => {
+  world(on)
+  await pasted($, UUID)
+
+  await mountPrompt($)
+
+  expect(removed).toEqual([expect.stringMatching(/\/claude-images\/[0-9a-f]+\.src$/)])
 })
 
 test('draws a tool result image under its tool row', async ($, on) => {
@@ -301,6 +351,17 @@ test('falls back to macOS sips when ImageMagick is missing', { options: ONE_CELL
 
   expect(runs.some(run => run.argv[0] === 'sips' || run.argv[0] === '/usr/bin/sips')).toBe(true)
   expect(firstCode((await ui.find({ type: 'Raster' }))?.props.cells)).toBe(0x258c)
+})
+
+test('goes on decoding with ImageMagick after one decode ran out of time', async ($, on) => {
+  const runs = world(on, { decodeTimeouts: 1 })
+  await pasted($, UUID, 'SLOW')
+  await mountPrompt($)
+  const before = runs.filter(run => run.argv[0] === 'magick').length
+
+  await toolImage($, 'toolu_next')
+
+  expect(runs.filter(run => run.argv[0] === 'magick').length).toBe(before + 1)
 })
 
 test('draws the row alone when nothing can decode the image', async ($, on) => {
@@ -365,6 +426,7 @@ test('keeps a resumed conversation\'s numbers when the session starts after its 
     ],
   })
   on('command.register', () => ({ value: {} as never }))
+  on('tool.register', () => ({ value: {} as never }))
   on('session.start', ($, e) => e)
 
   await mountPrompt($, '54cda9b7-46b8-4807-9b2e-000000000000')
@@ -406,7 +468,8 @@ const PANE = {
 const mountLightbox = ($: Engine) =>
   $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', props: PANE, requestId: LIGHTBOX, viewport: VIEWPORT })
 
-/** The ids of the panes the mod opened since the last world, and how. */
+/** The ids of the panes the mod opened since the last world, and how; the files it removed. */
+const removed: string[] = []
 const opened: string[] = []
 const openedWith: Record<string, unknown>[] = []
 
@@ -415,7 +478,7 @@ const header = async (ui: Awaited<ReturnType<typeof mountLightbox>>) =>
 
 /** The header's zoom: `fit`, or how far in. */
 const zoom = async (ui: Awaited<ReturnType<typeof mountLightbox>>) =>
-  (await ui.find({ type: 'Text', text: /^\d+×\d+ · / }))?.text.split(' · ').at(-1)
+  (await ui.find({ type: 'Text', text: /^(fit|[\d.]+×)($| ·)/ }))?.text.split(' · ')[0]
 
 /** Two pictures: 1 pasted, 2 from a tool. */
 const twoPictures = async ($: Engine) => {
@@ -468,7 +531,21 @@ test('shows no hotkey buttons, only the strip to click', async ($, on) => {
   expect(await header(ui)).toMatch(/^image 1 of 2/)
   await ui.press({ key: 'strip-next' })
   expect(await header(ui)).toMatch(/^image 2 of 2/)
-  expect(await ui.find({ type: 'Text', text: /esc close/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^esc$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^close$/ })).toBeDefined()
+})
+
+test('reminds of fewer keys where the pane is narrow, the most useful kept', async ($, on) => {
+  world(on, { terminal: 'ghostty' })
+  await twoPictures($)
+  await runImage($, '1')
+
+  // 30 columns hold "←→ h l step" and "+ − zoom" with their gap, 22 in all; "esc close" would make 34.
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', props: { ...PANE, bodyColumns: 30 }, requestId: LIGHTBOX, viewport: VIEWPORT })
+
+  expect(await ui.find({ type: 'Text', text: /^step$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^zoom$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^close$/ })).toBeUndefined()
 })
 
 test('/image with nothing after it opens the latest picture', async ($, on) => {
@@ -479,6 +556,26 @@ test('/image with nothing after it opens the latest picture', async ($, on) => {
   const ui = await mountLightbox($)
 
   expect(await header(ui)).toMatch(/^image 2 of 2/)
+})
+
+test('/image with a path opens that file in the lightbox, numbered after the others', async ($, on) => {
+  const runs = world(on, { terminal: 'ghostty' })
+  await pasted($, UUID)
+
+  const answer = await runImage($, 'plots/loss.png')
+  const ui = await mountLightbox($)
+
+  expect(runs.some(run => run.argv[0] === 'magick' && run.argv.some(arg => arg.endsWith('/plots/loss.png')))).toBe(true)
+  expect(JSON.stringify(answer)).toMatch(/plots\/loss\.png is image 2, open in the lightbox/)
+  expect(await header(ui)).toMatch(/^image 2 of 2/)
+})
+
+test('/image with a path nothing can decode says so, and opens nothing', async ($, on) => {
+  world(on, { hasMagick: false, canDecode: false })
+
+  const answer = await runImage($, '/work/broken.png')
+
+  expect(JSON.stringify(answer)).toMatch(/\/work\/broken\.png could not be read as an image/)
 })
 
 test('/image list lists the pictures of the conversation', async ($, on) => {
@@ -530,6 +627,61 @@ test('takes arrow keys and + from the pad laid over the picture', async ($, on) 
   expect(await header(ui)).toMatch(/^image 2 of 2/)
   await ui.key({ key: '+', in: 'pad' })
   expect(await zoom(ui)).toBe('2×')
+})
+
+const cropOf = (run: Run | undefined) => run?.argv[run.argv.indexOf('-crop') + 1]
+
+test('the left and right arrows step through the pictures at fit, and pan a zoomed one', async ($, on) => {
+  // A 100x100 picture, so a pan moves the crop by whole pixels.
+  const runs = world(on, { terminal: 'ghostty', decoded: '100 100 2 2' })
+  await twoPictures($)
+  await runImage($, '1')
+  const ui = await mountLightbox($)
+
+  await ui.key({ key: 'right', in: 'pad' })
+  expect(await header(ui)).toMatch(/^image 2 of 2/)
+  await ui.key({ key: 'left', in: 'pad' })
+  expect(await header(ui)).toMatch(/^image 1 of 2/)
+
+  // Zoomed in twice over, the window is half the picture, in its middle.
+  await ui.key({ key: '+', in: 'pad' })
+  expect(cropOf(crops(runs).at(-1))).toBe('50x50+25+25')
+
+  // A pan moves it by a quarter of the window: 12.5 pixels, rounded to 13.
+  await ui.key({ key: 'right', in: 'pad' })
+  expect(await header(ui)).toMatch(/^image 1 of 2/)
+  expect(cropOf(crops(runs).at(-1))).toBe('50x50+38+25')
+  // Back in the middle, the crop made before is drawn again.
+  await ui.key({ key: 'left', in: 'pad' })
+  expect(String(((await ui.find({ type: 'Image', key: 'lightbox-image' }))?.props.source as { file?: string } | undefined)?.file)).toMatch(/\.crop-25-25-50-50-\d+\.png$/)
+
+  await ui.key({ key: '-', in: 'pad' })
+  expect(await zoom(ui)).toBe('fit')
+})
+
+test('h and l step through the pictures at fit, and h j k l pan a zoomed one, as in vim', async ($, on) => {
+  // A 100x100 picture, so a pan moves the crop by whole pixels.
+  const runs = world(on, { terminal: 'ghostty', decoded: '100 100 2 2' })
+  await twoPictures($)
+  await runImage($, '1')
+  const ui = await mountLightbox($)
+
+  await ui.press({ key: 'vim-right' })
+  expect(await header(ui)).toMatch(/^image 2 of 2/)
+  await ui.press({ key: 'vim-left' })
+  expect(await header(ui)).toMatch(/^image 1 of 2/)
+
+  // From the middle of a picture zoomed twice over, each pan is a quarter of the 50-pixel window: 13 pixels.
+  await ui.press({ key: 'zoom-in' })
+  await ui.press({ key: 'vim-right' })
+  expect(cropOf(crops(runs).at(-1))).toBe('50x50+38+25')
+  await ui.press({ key: 'vim-down' })
+  expect(cropOf(crops(runs).at(-1))).toBe('50x50+38+38')
+  await ui.press({ key: 'vim-left' })
+  expect(cropOf(crops(runs).at(-1))).toBe('50x50+25+38')
+  await ui.key({ key: 'k', in: 'pad' })
+  expect(await header(ui)).toMatch(/^image 1 of 2/)
+  expect(String(((await ui.find({ type: 'Image', key: 'lightbox-image' }))?.props.source as { file?: string } | undefined)?.file)).toMatch(/\.crop-25-25-50-50-\d+\.png$/)
 })
 
 test('pans a zoomed picture with a drag on the pad', async ($, on) => {
@@ -601,6 +753,16 @@ test('shows the conversation\'s pictures as thumbnails, the open one framed in C
   expect(await header(ui)).toMatch(/^image 1 of 2/)
 })
 
+test('sends each thumbnail as a few pixels where the terminal is sent bytes, never the whole picture', async ($, on) => {
+  world(on, { terminal: 'tmux', env: { ...FORCED, TMUX: '/tmp/tmux-0/default,1,0' } })
+  await twoPictures($)
+  await runImage($, '1')
+  const ui = await mountLightbox($)
+
+  // The small copy is 2x2, already within a thumbnail's 96x80 pixels: sent as it is.
+  expect((await ui.find({ type: 'Image', key: 'thumb-2' }))?.props.source).toEqual({ rgba: LEFT_RED.toBase64(), width: 2, height: 2 })
+})
+
 test('a click on a thumbnail opens that picture', async ($, on) => {
   world(on, { terminal: 'ghostty' })
   await twoPictures($)
@@ -635,8 +797,10 @@ test('shows a navigator with the part in view boxed while zoomed in', async ($, 
 
   await ui.press({ key: 'zoom-in' })
 
-  expect(await ui.find({ type: 'Image', key: 'navigator' })).toBeDefined()
-  expect(runs.some(run => run.argv[0] === 'magick' && run.argv.includes('-draw'))).toBe(true)
+  // Drawn from the pixel copy as bytes, which tmux draws too, with no program run for it.
+  const navigator = await ui.find({ type: 'Image', key: 'navigator' })
+  expect((navigator?.props.source as { rgba?: string }).rgba).toBeDefined()
+  expect(runs.some(run => run.argv[0] === 'magick' && run.argv.includes('-draw'))).toBe(false)
 })
 
 test('enlarges a zoomed crop by nearest neighbour, so its pixels stay sharp', async ($, on) => {
@@ -649,6 +813,20 @@ test('enlarges a zoomed crop by nearest neighbour, so its pixels stay sharp', as
 
   const crop = crops(runs).at(-1)?.argv ?? []
   expect(crop[crop.indexOf('-filter') + 1]).toBe('point')
+})
+
+test('shrinks a large crop to the pixels one Image has room for, where the terminal is sent bytes', async ($, on) => {
+  // Half of a 4000x4000 picture is 2000x2000, four million pixels: sent at 50%, a million.
+  const runs = world(on, { terminal: 'tmux', env: { ...FORCED, TMUX: '/tmp/tmux-0/default,1,0' }, decoded: '4000 4000 2 2' })
+  await pasted($, UUID)
+  await runImage($, '1')
+  const ui = await mountLightbox($)
+
+  await ui.press({ key: 'zoom-in' })
+
+  const crop = crops(runs).at(-1)?.argv ?? []
+  expect(crop[crop.indexOf('-resize') + 1]).toBe('50%')
+  expect(crop).not.toContain('point')
 })
 
 const imageFile = async (ui: Awaited<ReturnType<typeof mountLightbox>>) =>
@@ -669,7 +847,29 @@ test('tries a crop that failed again, and never blames ImageMagick while it is t
   expect(await imageFile(ui)).toMatch(/\.crop-/)
 })
 
-test('keeps the last sharp view on screen while the next crop is made, and makes only the latest', async ($, on) => {
+test('shows the part in view from the small copy at once, while its crop is being made', async ($, on) => {
+  let hold: Promise<void> | undefined
+  let release = () => {}
+  world(on, { terminal: 'ghostty', decoded: '1000 1000 2 2', cropGate: () => hold })
+  await pasted($, UUID)
+  await runImage($, '1')
+  const ui = await mountLightbox($)
+
+  // The small copy is 2x2, red on the left and blue on the right. Zoomed twice
+  // over, the window is its middle: one pixel from (1, 1), which is blue.
+  hold = new Promise<void>(resolve => (release = resolve))
+  const press = ui.press({ key: 'zoom-in' })
+  expect((await ui.find({ type: 'Image', key: 'lightbox-image' }))?.props.source).toEqual({
+    rgba: Uint8Array.from([0, 0, 0xff, 0xff]).toBase64(), width: 1, height: 1,
+  })
+
+  hold = undefined
+  release()
+  await press
+  expect(await imageFile(ui)).toMatch(/\.crop-/)
+})
+
+test('makes only the latest crop of several asked for while one is being made', async ($, on) => {
   let hold: Promise<void> | undefined
   let release = () => {}
   const runs = world(on, { terminal: 'ghostty', decoded: '1000 1000 2 2', cropGate: () => hold })
@@ -684,7 +884,6 @@ test('keeps the last sharp view on screen while the next crop is made, and makes
   // Hold the crops, and zoom three more times while one is being made.
   hold = new Promise<void>(resolve => (release = resolve))
   const presses = [ui.press({ key: 'zoom-in' }), ui.press({ key: 'zoom-in' }), ui.press({ key: 'zoom-in' })]
-  expect(await imageFile(ui)).toBe(first)
   hold = undefined
   release()
   await Promise.all(presses)
@@ -695,16 +894,15 @@ test('keeps the last sharp view on screen while the next crop is made, and makes
   expect(await imageFile(ui)).not.toBe(first)
 })
 
-test('has a close button and big arrows beside the thumbnails', async ($, on) => {
+test('has arrows beside the thumbnails, and q closes it', async ($, on) => {
   world(on, { terminal: 'ghostty' })
   await twoPictures($)
   await runImage($, '2')
   const ui = await mountLightbox($)
 
-  expect((await ui.find({ key: 'close-button' }))?.text).toMatch(/✕/)
   expect((await ui.find({ key: 'strip-previous' }))?.text).toMatch(/❮/)
   expect((await ui.find({ key: 'strip-next' }))?.text).toMatch(/❯/)
-  await ui.press({ key: 'close-button' })
+  await ui.press({ key: 'close' })
   expect(await header(ui)).toBeUndefined()
 })
 
@@ -727,4 +925,94 @@ test('leaves the desktop app to draw images itself', async ($, on) => {
   const ui = await mountPrompt($, BLOCK_ID, PROMPT_ROW, 'desktop')
 
   expect(await ui.find({ type: 'Text', text: /engine row/ })).toBeDefined()
+})
+
+test('removes the crops it made when the lightbox closes', async ($, on) => {
+  world(on, { terminal: 'ghostty', decoded: '1000 1000 2 2' })
+  await pasted($, UUID)
+  await runImage($, '1')
+  const ui = await mountLightbox($)
+  await ui.press({ key: 'zoom-in' })
+  removed.length = 0
+
+  await ui.press({ key: 'close' })
+
+  expect(removed.filter(path => /\.crop-[\d-]+\.png$/.test(path))).toHaveLength(1)
+  expect(removed.filter(path => /\.crop-[\d-]+\.rgba$/.test(path))).toHaveLength(1)
+})
+
+const SHOW_TOOL = 'mcp__images__show_image'
+const showRow = ($: Engine, toolUseId: string) =>
+  $.ui.mount({
+    plugin: PLUGIN, surface: 'terminal', component: 'ToolResult',
+    props: { tool_use_id: toolUseId, tool: SHOW_TOOL, output: {}, isErrored: false },
+    requestId: toolUseId, viewport: VIEWPORT,
+  })
+
+test('show_image draws the file under its call and tells Claude its number', async ($, on) => {
+  const runs = world(on)
+
+  const ran = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_show', path: '/work/shot.png' })
+  const ui = await showRow($, 'toolu_show')
+
+  expect(ran.result).toBe('Shown to the person as image 1 (2×2), under this call. /image 1 opens it.')
+  expect(await ui.find({ type: 'Raster' })).toBeDefined()
+  expect(runs.find(run => run.argv[0] === 'magick')?.argv).toContain('/work/shot.png')
+})
+
+test('show_image refuses a file that is no image, and decodes nothing', async ($, on) => {
+  const runs = world(on)
+
+  const ran = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_show', path: '/work/notes.svg' })
+
+  expect(ran.deny).toMatch(/path of an image file/)
+  expect(runs.some(run => run.argv[0] === 'magick')).toBe(false)
+})
+
+test('show_image says so when nothing can decode the file', async ($, on) => {
+  world(on, { hasMagick: false, canDecode: false })
+
+  const ran = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_show', path: '/work/shot.png' })
+
+  expect(ran.deny).toBe('/work/shot.png could not be read as an image.')
+})
+
+test('offers show_image in a terminal session, and not where the mod draws nothing', async ($, on) => {
+  world(on)
+  const registered: string[] = []
+  on('command.register', () => ({ value: {} as never }))
+  on('tool.register', ($, e) => {
+    registered.push(e.name)
+    return { value: { tool: SHOW_TOOL } as never }
+  })
+  on('session.start', ($, e) => e)
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  expect(registered).toEqual([])
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  expect(registered).toEqual(['show_image'])
+})
+
+const COMPOSE = { model: 'm', promptModel: 'm', outputStyle: null, traits: [] }
+const INTRO = { id: 'intro', text: 'You are Claude Code.', scope: 'shared' as const }
+
+test('tells Claude the person sees the images, and names show_image when it is offered', async ($, on) => {
+  on('prompt.compose', () => ({ sections: [INTRO] }))
+
+  const plain = await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'], tools: ['Read'] })
+  const offered = await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'], tools: ['Read', SHOW_TOOL] })
+
+  expect(plain.sections.map(section => section.id)).toEqual(['intro', 'images:pictures'])
+  expect(plain.sections[1]?.scope).toBe('session')
+  expect(plain.sections[1]?.text).toMatch(/An image you read is one the person sees too/)
+  expect(plain.sections[1]?.text).not.toContain(SHOW_TOOL)
+  expect(offered.sections[1]?.text).toContain(SHOW_TOOL)
+})
+
+test('leaves the system prompt alone where the mod draws nothing', async ($, on) => {
+  on('prompt.compose', () => ({ sections: [INTRO] }))
+
+  const composed = await $.prompt.compose({ ...COMPOSE, surfaces: ['desktop'], tools: [] })
+
+  expect(composed.sections).toEqual([INTRO])
 })

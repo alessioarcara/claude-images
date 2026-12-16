@@ -8,7 +8,10 @@ type ApiMessage = { role: 'user' | 'assistant'; content: readonly unknown[] }
 type Block = { type?: unknown; source?: unknown; tool_use_id?: unknown; content?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown }
 type ImageSource = { type?: unknown; media_type?: unknown; data?: unknown }
 
-const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp|tiff?|heic|heif)$/i
+/** The tool the model calls to show the person an image file, as the engine names it. */
+export const SHOW_TOOL = 'mcp__images__show_image'
+
+export const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp|tiff?|heic|heif)$/i
 
 const inline = (block: Block): Source | undefined => {
   if (block.type !== 'image') return undefined
@@ -55,12 +58,13 @@ export const sentImages = (result: unknown): string[] => {
   })
 }
 
-const absolute = (path: string, cwd: string) => (path.startsWith('/') ? path : `${cwd.replace(/\/+$/, '')}/${path}`)
+export const absolute = (path: string, cwd: string) => (path.startsWith('/') ? path : `${cwd.replace(/\/+$/, '')}/${path}`)
 
 /**
  * Every image a loaded conversation holds, keyed as its transcript row is
  * drawn: a pasted image by `prompt:<the text beside it>`, a tool result's by
- * its tool_use_id, and the files a SendUserFile call sent by that call's id.
+ * its tool_use_id, and the files a SendUserFile or show_image call showed by
+ * that call's id.
  */
 /**
  * The text a person typed, out of the frame a request wraps a message sent
@@ -89,8 +93,9 @@ export const historyIndex = (messages: readonly ApiMessage[], cwd: string) => {
       }
     } else {
       for (const block of blocks) {
-        if (block.type !== 'tool_use' || block.name !== 'SendUserFile') continue
-        const files = (block.input as { files?: unknown } | undefined)?.files
+        if (block.type !== 'tool_use' || (block.name !== 'SendUserFile' && block.name !== SHOW_TOOL)) continue
+        const input = (block.input ?? {}) as { files?: unknown; path?: unknown }
+        const files = block.name === SHOW_TOOL ? [input.path] : input.files
         const paths = Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string') : []
         add(String(block.id), paths.filter(path => IMAGE_FILE.test(path)).map(path => ({ path: absolute(path, cwd) })))
       }

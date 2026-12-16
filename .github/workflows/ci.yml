@@ -17,9 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        # The oldest version the tests pass on: 2.1.287's test kit has no
-        # session.append. 2.1.311 is the stable channel today.
-        claude: ['2.1.311', latest]
+        # The oldest version the mod loads on: 2.1.332 has no ui.key and no
+        # $.fs.remove.
+        claude: ['2.1.333', latest]
     env:
       DISABLE_AUTOUPDATER: '1'
     steps:
@@ -32,6 +32,6 @@ jobs:
       - name: Validate the marketplace and the mod
         run: |
           claude plugin validate .
-          claude plugin validate plugins/inline-images
+          claude plugin validate plugins/images
       - name: Test the mod
-        run: claude plugin test plugins/inline-images
+        run: claude plugin test plugins/images

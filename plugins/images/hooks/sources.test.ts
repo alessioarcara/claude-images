@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { drawsPictures, historyIndex, imagesOf, rowKey, sentImages } from './sources'
+import { SHOW_TOOL, drawsPictures, historyIndex, imagesOf, rowKey, sentImages } from './sources'
 
 const png = (data: string) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } })
 
@@ -95,6 +95,12 @@ describe('historyIndex', () => {
 
   test('finds the image files a SendUserFile call sent, relative paths from the working directory', () => {
     expect(historyIndex(messages, '/work').get('toolu_send')).toEqual([{ path: '/work/shots/b.jpg' }])
+  })
+
+  test('finds the image file a show_image call showed', () => {
+    const shown = [{ role: 'assistant' as const, content: [{ type: 'tool_use', id: 'toolu_show', name: SHOW_TOOL, input: { path: 'plots/a.png' } }] }]
+
+    expect(historyIndex(shown, '/work').get('toolu_show')).toEqual([{ path: '/work/plots/a.png' }])
   })
 })
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { MAX_ZOOM, crispFactor, cropRect, fitView, navigatorBox, panBy, pointerAt, step, thumbWindow, zoomAt } from './lightbox'
+import { MAX_ZOOM, sentScale, crispFactor, cropRect, fitView, navigatorBox, panBy, pointerAt, step, thumbWindow, zoomAt } from './lightbox'
 
 // The test kit has no toBeCloseTo.
 const near = (value: number) => Math.round(value * 1e6) / 1e6
@@ -122,5 +122,24 @@ describe('thumbWindow', () => {
     expect(thumbWindow([1, 2, 3, 4, 5, 6, 7], 5, 3)).toEqual([4, 5, 6])
     expect(thumbWindow([1, 2, 3, 4, 5, 6, 7], 1, 3)).toEqual([1, 2, 3])
     expect(thumbWindow([1, 2, 3, 4, 5, 6, 7], 7, 3)).toEqual([5, 6, 7])
+  })
+})
+
+describe('sentScale', () => {
+  test('leaves a crop alone when enlarging it once more would pass the budget', () => {
+    // 711x1288 is 915,768 pixels: twice over would be four times that.
+    expect(sentScale(711, 1288, 82)).toBe(100)
+  })
+
+  test('enlarges a small crop a whole number of times, within the budget', () => {
+    // 355x644 is 228,620 pixels: 820 stage pixels want 3 times, the budget allows 2.
+    expect(sentScale(355, 644, 82)).toBe(200)
+    // 50x50 wants 16 times for 800 stage pixels, and the budget allows 20.
+    expect(sentScale(50, 50, 80)).toBe(1600)
+  })
+
+  test('shrinks a crop past the budget to it', () => {
+    // 1292x2342 is 3,025,864 pixels: the square root of 1,000,000 / 3,025,864 is 0.5749.
+    expect(sentScale(1292, 2342, 82)).toBe(57)
   })
 })

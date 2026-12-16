@@ -72,6 +72,21 @@ export function crispFactor(width: number, columns: number): number {
   return factor >= 2 ? factor : 1
 }
 
+/**
+ * The percentage a crop `width` x `height` is scaled by before its bytes are
+ * sent, for a stage `columns` wide: enlarged a whole number of times toward
+ * the stage's own pixels (a cell taken as 10) while it stays within `budget`
+ * pixels, or shrunk to them. A noisy PNG takes about 1.3 bytes a pixel, so a
+ * million pixels stay under what one Image is sent.
+ */
+export function sentScale(width: number, height: number, columns: number, budget = 1_000_000): number {
+  const pixels = Math.max(1, width * height)
+  if (pixels > budget) return Math.floor(100 * Math.sqrt(budget / pixels))
+  const wanted = Math.ceil((columns * 10) / Math.max(1, width))
+  const most = Math.floor(Math.sqrt(budget / pixels))
+  return Math.max(1, Math.min(wanted, most)) * 100
+}
+
 /** The navigator's box: the part of the picture the view shows, in an overview `width` x `height` pixels. */
 export function navigatorBox(view: View, width: number, height: number) {
   const half = 0.5 / view.zoom

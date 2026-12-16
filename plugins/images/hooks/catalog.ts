@@ -1,0 +1,92 @@
+import type { EngineInterface } from 'claude-code'
+
+import { byContent, catalog, decode } from './decode'
+import type { Picture } from './decode'
+import { historyIndex } from './sources'
+import type { Source } from './sources'
+
+export const byKey = new Map<string, Picture[]>()
+
+type History = { index: Map<string, Source[]>; numbers: Map<string, number>; count: number }
+
+let history: Promise<History> | undefined
+
+// Images met after the loaded conversation's own, numbered after them.
+let added = 0
+
+// What a picture is, whichever read of the conversation it came from.
+const sourceKey = (source: Source) => ('data' in source ? source.data : `file:${source.path}`)
+
+/** Every image of the conversation as loaded, numbered in the order it holds them. */
+async function loadHistory($: EngineInterface): Promise<History> {
+  const messages = await $.session.messages({ as: 'api' }).catch(() => [])
+  const cwd = await $.session.root().catch(() => '')
+  const index = historyIndex(messages, cwd)
+  const numbers = new Map<string, number>()
+  for (const sources of index.values()) {
+    for (const source of sources) if (!numbers.has(sourceKey(source))) numbers.set(sourceKey(source), numbers.size + 1)
+  }
+  return { index, numbers, count: numbers.size }
+}
+
+async function historyFor($: EngineInterface) {
+  history ??= loadHistory($)
+  return history
+}
+
+/**
+ * Decodes a row's pictures and files them under the key the row is drawn by:
+ * one the loaded conversation holds keeps its number there, a new one is
+ * numbered after them, in the order the row holds them.
+ */
+export async function remember($: EngineInterface, key: string, sources: Source[], known?: History) {
+  const { numbers, count } = known ?? (await historyFor($))
+  const jobs: Promise<Picture | undefined>[] = []
+  for (const source of sources) {
+    const { job } = await decode($, source, () => numbers.get(sourceKey(source)) ?? count + ++added)
+    jobs.push(job)
+  }
+  const decoded = await Promise.all(jobs)
+  const filed = byKey.get(key) ?? []
+  const fresh = decoded.filter((picture): picture is Picture => picture !== undefined && !filed.includes(picture))
+  if (fresh.length > 0) byKey.set(key, [...filed, ...fresh])
+}
+
+/** The pictures drawn under these keys: seen live, or found in a loaded conversation. */
+export async function picturesFor($: EngineInterface, keys: string[], promptText?: string) {
+  const pictures: Picture[] = []
+  for (const key of keys) {
+    if (!byKey.has(key)) {
+      const loaded = await historyFor($)
+      const typed = promptText === undefined ? undefined : `prompt:${promptText.trim()}`
+      // A prompt typed mid-turn: its pictures were filed by text when it was submitted.
+      const submitted = typed === undefined ? undefined : byKey.get(typed)
+      if (submitted !== undefined) byKey.set(key, submitted)
+      const sources = submitted === undefined ? (loaded.index.get(key) ?? (typed === undefined ? undefined : loaded.index.get(typed))) : undefined
+      if (sources !== undefined) await remember($, key, sources, loaded)
+    }
+    for (const picture of byKey.get(key) ?? []) if (!pictures.includes(picture)) pictures.push(picture)
+  }
+  return pictures
+}
+
+export const listing = () =>
+  catalog.length === 0
+    ? 'No images in this conversation yet.'
+    : [
+        ...[...catalog].sort((a, b) => a.n - b.n).map(picture => `image ${picture.n} · ${picture.original.width}×${picture.original.height}`),
+        'Open one with /image <number>, or /image for the latest.',
+      ].join('\n')
+
+/** Forgets the conversation as it was loaded, so the next row reads it again. */
+export const forgetHistory = () => {
+  history = undefined
+}
+
+/** Starts the numbering over, as a cleared conversation does; the decodes on disk stay. */
+export function startOver() {
+  added = 0
+  catalog.length = 0
+  byKey.clear()
+  byContent.clear()
+}

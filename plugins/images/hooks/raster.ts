@@ -1,6 +1,37 @@
 /** A decoded picture: `width * height` RGBA pixels, 4 bytes each. */
 export type Pixels = { width: number; height: number; rgba: Uint8Array }
 
+/** The part of a picture inside `rect`, as a picture of its own. */
+export function cropPixels({ width, rgba }: Pixels, rect: { x: number; y: number; width: number; height: number }): Pixels {
+  const cropped = new Uint8Array(rect.width * rect.height * 4)
+  for (let y = 0; y < rect.height; y++) {
+    const from = ((rect.y + y) * width + rect.x) * 4
+    cropped.set(rgba.subarray(from, from + rect.width * 4), y * rect.width * 4)
+  }
+  return { width: rect.width, height: rect.height, rgba: cropped }
+}
+
+/** A picture shrunk to `width` x `height`, each pixel the mean of the ones it covers. */
+export function scalePixels(pixels: Pixels, width: number, height: number): Pixels {
+  const scaled = new Uint8Array(width * height * 4)
+  for (let y = 0; y < height; y++) {
+    const [y0, y1] = span(y, pixels.height, height)
+    for (let x = 0; x < width; x++) {
+      const [x0, x1] = span(x, pixels.width, width)
+      const sum = [0, 0, 0, 0]
+      for (let sy = y0; sy < y1; sy++) {
+        for (let sx = x0; sx < x1; sx++) {
+          const at = (sy * pixels.width + sx) * 4
+          for (let channel = 0; channel < 4; channel++) sum[channel]! += pixels.rgba[at + channel]!
+        }
+      }
+      const count = (x1 - x0) * (y1 - y0)
+      scaled.set(sum.map(total => Math.round(total / count)), (y * width + x) * 4)
+    }
+  }
+  return { width, height, rgba: scaled }
+}
+
 /**
  * How a cell is cut: `halves` is one upper-half block per cell (two pixels
  * tall), `symbols` picks among the block elements on a 4x8 grid per cell.
@@ -222,4 +253,26 @@ export const fitCells = (width: number, height: number, maxColumns: number, maxR
   }
 
   return { columns: Math.max(1, columns), rows: Math.max(1, rows) }
+}
+
+/**
+ * A copy of an overview with the part outside `box` dimmed and the box
+ * outlined in Claude's orange, a line about an eightieth of the width thick.
+ */
+export function boxPixels(pixels: Pixels, box: { x0: number; y0: number; x1: number; y1: number }): Pixels {
+  const { width, height } = pixels
+  const rgba = new Uint8Array(pixels.rgba)
+  const line = Math.max(1, Math.round(width / 80))
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = (y * width + x) * 4
+      const inside = x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1
+      if (!inside) {
+        for (let c = 0; c < 3; c++) rgba[at + c] = Math.round(rgba[at + c]! * 0.45)
+      } else if (x - box.x0 < line || box.x1 - x < line || y - box.y0 < line || box.y1 - y < line) {
+        rgba.set([0xd9, 0x77, 0x57, 0xff], at)
+      }
+    }
+  }
+  return { width, height, rgba }
 }

@@ -1,16 +1,16 @@
 {
-  "name": "claude-inline-images",
+  "name": "claude-images",
   "owner": {
-    "name": "STiXzoOR",
-    "url": "https://github.com/STiXzoOR"
+    "name": "alessioarcara",
+    "url": "https://github.com/alessioarcara"
   },
   "metadata": {
-    "description": "Inline images in the Claude Code terminal transcript."
+    "description": "Images in the Claude Code terminal transcript, which Claude knows you see and can show you."
   },
   "plugins": [
     {
-      "name": "inline-images",
-      "source": "./plugins/inline-images"
+      "name": "images",
+      "source": "./plugins/images"
     }
   ]
 }

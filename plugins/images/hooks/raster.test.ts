@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fitCells, renderCells } from './raster'
+import { boxPixels, cropPixels, fitCells, renderCells, scalePixels } from './raster'
 
 const DEFAULT = 0x01000000
 const RED = [0xff, 0, 0, 0xff]
@@ -123,4 +123,40 @@ test('fitCells shrinks a tall picture to the row limit and narrows it to match',
 
 test('fitCells never answers less than one cell', () => {
   expect(fitCells(1000, 1, 60, 20)).toEqual({ columns: 60, rows: 1 })
+})
+
+test('cropPixels cuts a rectangle out of a picture, row by row', () => {
+  // 3x2: red green blue over blue red green.
+  const whole = picture(3, 2, (x, y) => [RED, GREEN, BLUE][(x + y * 2) % 3]!)
+
+  const cropped = cropPixels(whole, { x: 1, y: 0, width: 2, height: 2 })
+
+  expect(cropped.width).toBe(2)
+  expect(cropped.height).toBe(2)
+  expect([...cropped.rgba]).toEqual([...GREEN, ...BLUE, ...RED, ...GREEN])
+})
+
+test('scalePixels shrinks a picture to the mean of the pixels each new one covers', () => {
+  // 4x2: two red columns, then two blue ones.
+  const whole = picture(4, 2, x => (x < 2 ? RED : BLUE))
+
+  expect([...scalePixels(whole, 2, 1).rgba]).toEqual([...RED, ...BLUE])
+  // One pixel for all eight: half red, half blue, 127.5 rounded up.
+  expect([...scalePixels(whole, 1, 1).rgba]).toEqual([128, 0, 128, 255])
+})
+
+test('boxPixels dims what lies outside the box, outlines it in orange and leaves its inside alone', () => {
+  const WHITE = [255, 255, 255, 255]
+  const whole = picture(6, 6, () => WHITE)
+
+  const boxed = boxPixels(whole, { x0: 1, y0: 1, x1: 4, y1: 4 })
+
+  const at = (x: number, y: number) => [...boxed.rgba.slice((y * 6 + x) * 4, (y * 6 + x) * 4 + 4)]
+  // 255 x 0.45 = 114.75.
+  expect(at(0, 0)).toEqual([115, 115, 115, 255])
+  expect(at(5, 5)).toEqual([115, 115, 115, 255])
+  expect(at(1, 1)).toEqual([0xd9, 0x77, 0x57, 255])
+  expect(at(4, 3)).toEqual([0xd9, 0x77, 0x57, 255])
+  expect(at(2, 2)).toEqual(WHITE)
+  expect([...whole.rgba.slice(0, 4)]).toEqual(WHITE)
 })
