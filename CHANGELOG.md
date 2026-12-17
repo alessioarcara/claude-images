@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (2026-12-17)
+
+- A picture Claude shows with `show_image` has a title: the tool asks for one, a few words on what the picture is. It is in the caption under the picture, in `/image list` and in the lightbox's header, and Claude is told to name a picture by number and title. Before, five pictures in a row were `image 1` to `image 5` and nothing said which was which. Titles come back on `--resume`; pictures you paste and the ones tools return have none.
+
 ## 0.4.0 (2026-12-16)
 
 - Renamed: the mod is `images`, in the marketplace `claude-images`. It continues STiXzoOR/claude-inline-images 0.3.0.

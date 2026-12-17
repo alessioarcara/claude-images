@@ -1,20 +1,20 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import { byKey, forgetHistory, listing, remember, startOver } from './catalog'
+import { byKey, forgetHistory, listing, nameOf, remember, startOver } from './catalog'
 import { catalog, dirFor } from './decode'
 import type { Settings } from './draw'
 import { LIGHTBOX, clientMessage, drawLightbox, lightboxClosed, openLightbox, takeKey, wheel } from './pane'
 import type { PadMessage } from './pad'
 import { withPictures } from './rows'
-import { IMAGE_FILE, SHOW_TOOL, absolute, imagesOf, rowKey, sentImages } from './sources'
+import { IMAGE_FILE, SHOW_TOOL, absolute, fileSource, imagesOf, rowKey, sentImages, titleOf } from './sources'
 import type { Found } from './sources'
 import type { TapMessage } from './tap'
 
 // What the model is told, so it knows the person sees the pictures it reads.
 const PICTURES_NOTE =
-  "The person's terminal draws the images of this conversation in the transcript: the ones they paste, the ones a tool returns (a read of an image file, a screenshot) and the files sent to them. Each is drawn under its row with the caption `image N`, and `/image N` opens it larger. An image you read is one the person sees too: refer to it by its number, and never tell them it cannot be shown."
+  "The person's terminal draws the images of this conversation in the transcript: the ones they paste, the ones a tool returns (a read of an image file, a screenshot) and the files sent to them. Each is drawn under its row with the caption `image N`, followed by its title when it has one, and `/image N` opens it larger. An image you read is one the person sees too: refer to it by its number, with its title when it has one, and never tell them it cannot be shown."
 
-const SHOW_NOTE = ` To show them an image file without looking at it yourself, call ${SHOW_TOOL}.`
+const SHOW_NOTE = ` To show them an image file without looking at it yourself, call ${SHOW_TOOL}, with a title that says what the picture is: a number alone tells them nothing.`
 
 /** One picture of the prompt being submitted, its slices joined. */
 async function submittedImage($: EngineInterface, id: string) {
@@ -77,11 +77,18 @@ export const register: Register = (on, options) => {
       await $.tool.register({
         name: 'show_image',
         description:
-          'Shows the person an image file (png, jpg, gif, webp, bmp, tiff, heic): it is drawn in the transcript under this call, numbered, and /image <number> opens it larger. Use it for a plot, a screenshot or a result they should look at; for several files, call it once for each. You do not see the picture; to look at it yourself, read the file instead.',
+          'Shows the person an image file (png, jpg, gif, webp, bmp, tiff, heic): it is drawn in the transcript under this call, numbered and titled, and /image <number> opens it larger. Use it for a plot, a screenshot or a result they should look at; for several files, call it once for each, each with a title of its own. You do not see the picture; to look at it yourself, read the file instead.',
         inputSchema: {
           type: 'object',
-          properties: { path: { type: 'string', description: 'The image file, absolute or relative to the working directory.' } },
-          required: ['path'],
+          properties: {
+            path: { type: 'string', description: 'The image file, absolute or relative to the working directory.' },
+            title: {
+              type: 'string',
+              description:
+                'What the picture shows, in a few words of the language the person writes in ("Loss by epoch", "Login page after the fix"). It is the caption under the picture and its name in the lightbox, which is how they tell one picture from another: say what sets this one apart, not "image" or the file name.',
+            },
+          },
+          required: ['path', 'title'],
         },
         isDeferred: false,
         isReadOnly: true,
@@ -102,11 +109,11 @@ export const register: Register = (on, options) => {
     const given = (e as { path?: unknown }).path
     if (typeof given !== 'string' || !IMAGE_FILE.test(given)) return { deny: 'show_image takes the path of an image file (png, jpg, gif, webp, bmp, tiff, heic).' }
     const path = absolute(given, await $.session.root().catch(() => ''))
-    await remember($, e.tool_use_id, [{ path }])
+    // A call without a title still shows its picture: an older conversation's calls have none.
+    await remember($, e.tool_use_id, [fileSource(path, titleOf((e as { title?: unknown }).title))])
     const picture = byKey.get(e.tool_use_id)?.at(-1)
     if (picture === undefined) return { deny: `${path} could not be read as an image.` }
-    const { width, height } = picture.original
-    return { result: `Shown to the person as image ${picture.n} (${width}×${height}), under this call. /image ${picture.n} opens it.` }
+    return { result: `Shown to the person as ${nameOf(picture)}, under this call. /image ${picture.n} opens it.` }
   }).catch(() => ({ deny: 'show_image failed.' }))
 
   on('session.end', ($, e, next) => {

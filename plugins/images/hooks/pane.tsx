@@ -2,6 +2,7 @@ import type { EngineInterface, ImageSource } from 'claude-code'
 
 import { DECODE_TIMEOUT_MS, CELL_SOURCE, catalog, magickIsHere, magickIsMissing, onThisMachine, pixelCache, readPixels, run } from './decode'
 import type { Decoded, Picture } from './decode'
+import { nameOf } from './catalog'
 import { MIN_COLUMNS, cellCache, cellsFor, rendererFor, sentCache, sourceFor, thumbSource } from './draw'
 import type { Settings } from './draw'
 import { crispFactor, cropRect, fitView, navigatorBox, panBy, pointerAt, sentScale, step, thumbWindow, zoomAt } from './lightbox'
@@ -280,7 +281,7 @@ export async function drawLightbox($: EngineInterface, e: any, settings: Setting
     if (pixels !== undefined) preview = cropPixels(pixels, cropRect(lightbox.view, pixels.width, pixels.height))
   }
   const shown: Decoded = made ?? picture
-  const alt = `[image ${picture.n}]`
+  const alt = `[${nameOf(picture)}]`
   let body
   if (renderer === 'pixels') {
     const source: ImageSource =
@@ -420,6 +421,7 @@ export async function drawLightbox($: EngineInterface, e: any, settings: Setting
       <Box flexDirection="row" justifyContent="space-between" width={room.columns}>
         <Box flexDirection="row" columnGap={2}>
           <Text bold>{`image ${picture.n} of ${catalog.length}`}</Text>
+          {picture.title !== undefined && <Text>{picture.title}</Text>}
           <Text dimColor>{`${width}×${height}`}</Text>
         </Box>
         <Box flexDirection="row" columnGap={2}>
