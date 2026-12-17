@@ -1,8 +1,8 @@
 /** One inline image found in a row: the key it is drawn under, and its base64 bytes. */
 export type Found = { key: string; mediaType: string; data: string }
 
-/** Where a picture comes from: inline base64 bytes, or a file on disk. */
-export type Source = { mediaType: string; data: string } | { path: string }
+/** Where a picture comes from: inline base64 bytes, or a file on disk, with the title it was shown under. */
+export type Source = { mediaType: string; data: string } | { path: string; title?: string }
 
 type ApiMessage = { role: 'user' | 'assistant'; content: readonly unknown[] }
 type Block = { type?: unknown; source?: unknown; tool_use_id?: unknown; content?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown }
@@ -58,6 +58,20 @@ export const sentImages = (result: unknown): string[] => {
   })
 }
 
+// The longest title a caption carries: it shares one row with the number and the size.
+const MAX_TITLE = 60
+
+/** A title as one short line, or undefined when none was given. */
+export const titleOf = (given: unknown) => {
+  if (typeof given !== 'string') return undefined
+  const line = given.replace(/\s+/g, ' ').trim()
+  if (line === '') return undefined
+  return line.length > MAX_TITLE ? `${line.slice(0, MAX_TITLE - 1)}…` : line
+}
+
+/** An image file as a source, with its title when it has one. */
+export const fileSource = (path: string, title?: string): Source => (title === undefined ? { path } : { path, title })
+
 export const absolute = (path: string, cwd: string) => (path.startsWith('/') ? path : `${cwd.replace(/\/+$/, '')}/${path}`)
 
 /**
@@ -94,10 +108,12 @@ export const historyIndex = (messages: readonly ApiMessage[], cwd: string) => {
     } else {
       for (const block of blocks) {
         if (block.type !== 'tool_use' || (block.name !== 'SendUserFile' && block.name !== SHOW_TOOL)) continue
-        const input = (block.input ?? {}) as { files?: unknown; path?: unknown }
-        const files = block.name === SHOW_TOOL ? [input.path] : input.files
+        const input = (block.input ?? {}) as { files?: unknown; path?: unknown; title?: unknown }
+        const shown = block.name === SHOW_TOOL
+        const files = shown ? [input.path] : input.files
         const paths = Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string') : []
-        add(String(block.id), paths.filter(path => IMAGE_FILE.test(path)).map(path => ({ path: absolute(path, cwd) })))
+        const title = shown ? titleOf(input.title) : undefined
+        add(String(block.id), paths.filter(path => IMAGE_FILE.test(path)).map(path => fileSource(absolute(path, cwd), title)))
       }
     }
   }

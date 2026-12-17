@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import { picturesFor } from './catalog'
+import { nameOf, picturesFor } from './catalog'
 import { onThisMachine } from './decode'
 import { MIN_COLUMNS, cellsFor, rendererFor, sourceFor } from './draw'
 import type { Settings } from './draw'
@@ -40,7 +40,7 @@ export async function withPictures(
     const { width, height } = picture.original
     const natural = Math.max(MIN_COLUMNS, Math.ceil(width / 4))
     const { columns, rows } = fitCells(width, height, Math.min(settings.maxColumns, room, natural), settings.maxRows)
-    const caption = `image ${picture.n} · ${width}×${height} · /image ${picture.n}`
+    const caption = `${nameOf(picture)} · /image ${picture.n}`
 
     if (renderer === 'pixels') {
       drawn.push(

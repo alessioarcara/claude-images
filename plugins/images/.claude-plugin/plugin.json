@@ -1,6 +1,6 @@
 {
   "name": "images",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Draws the images you paste, the images tools return and the files Claude sends inline in the terminal transcript, instead of [Image #1] text. /image or a click on a caption opens a lightbox to step through them and zoom. Claude is told you see them, and has a tool to show you an image file.",
   "userConfig": {
     "renderer": {

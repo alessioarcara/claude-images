@@ -102,6 +102,12 @@ describe('historyIndex', () => {
 
     expect(historyIndex(shown, '/work').get('toolu_show')).toEqual([{ path: '/work/plots/a.png' }])
   })
+
+  test('keeps the title a show_image call gave its file', () => {
+    const shown = [{ role: 'assistant' as const, content: [{ type: 'tool_use', id: 'toolu_show', name: SHOW_TOOL, input: { path: 'plots/a.png', title: 'Loss by epoch' } }] }]
+
+    expect(historyIndex(shown, '/work').get('toolu_show')).toEqual([{ path: '/work/plots/a.png', title: 'Loss by epoch' }])
+  })
 })
 
 describe('drawsPictures', () => {
