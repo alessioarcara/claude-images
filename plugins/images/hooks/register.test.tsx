@@ -570,6 +570,25 @@ test('/image with a path opens that file in the lightbox, numbered after the oth
   expect(await header(ui)).toMatch(/^image 2 of 2/)
 })
 
+test('/image with a path under ~ opens the file in the home directory', async ($, on) => {
+  const runs = world(on, { terminal: 'ghostty', env: { HOME: '/home/me' } })
+
+  const answer = await runImage($, '~/shots/a.png')
+
+  expect(JSON.stringify(answer)).toMatch(/\/home\/me\/shots\/a\.png is image 1, open in the lightbox/)
+  expect(runs.find(run => run.argv[0] === 'magick')?.argv).toContain('/home/me/shots/a.png')
+})
+
+test('/image takes a path in quotes, or with a backslash before its spaces, as a shell reads it', async ($, on) => {
+  const runs = world(on, { terminal: 'ghostty' })
+
+  for (const typed of ['"/work/a shot.png"', "'/work/a shot.png'", '/work/a\\ shot.png']) {
+    expect(JSON.stringify(await runImage($, typed))).toMatch(/\/work\/a shot\.png is image 1, open in the lightbox/)
+  }
+
+  expect(runs.find(run => run.argv[0] === 'magick')?.argv).toContain('/work/a shot.png')
+})
+
 test('/image with a path nothing can decode says so, and opens nothing', async ($, on) => {
   world(on, { hasMagick: false, canDecode: false })
 
@@ -958,6 +977,15 @@ test('show_image draws the file under its call and tells Claude its number', asy
   expect(ran.result).toBe('Shown to the person as image 1 · 2×2, under this call. /image 1 opens it.')
   expect(await ui.find({ type: 'Raster' })).toBeDefined()
   expect(runs.find(run => run.argv[0] === 'magick')?.argv).toContain('/work/shot.png')
+})
+
+test('show_image takes a path under ~, the home directory', async ($, on) => {
+  const runs = world(on, { env: { HOME: '/home/me' } })
+
+  const ran = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_show', path: '~/plots/a.png' })
+
+  expect(ran.result).toBe('Shown to the person as image 1 · 2×2, under this call. /image 1 opens it.')
+  expect(runs.find(run => run.argv[0] === 'magick')?.argv).toContain('/home/me/plots/a.png')
 })
 
 test('show_image names the picture by its title: to Claude, in its caption, in the list and in the lightbox', async ($, on) => {

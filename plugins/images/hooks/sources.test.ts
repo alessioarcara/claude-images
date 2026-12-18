@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { SHOW_TOOL, drawsPictures, historyIndex, imagesOf, rowKey, sentImages } from './sources'
+import { SHOW_TOOL, absolute, drawsPictures, historyIndex, imagesOf, rowKey, sentImages, typedPath } from './sources'
 
 const png = (data: string) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } })
 
@@ -107,6 +107,45 @@ describe('historyIndex', () => {
     const shown = [{ role: 'assistant' as const, content: [{ type: 'tool_use', id: 'toolu_show', name: SHOW_TOOL, input: { path: 'plots/a.png', title: 'Loss by epoch' } }] }]
 
     expect(historyIndex(shown, '/work').get('toolu_show')).toEqual([{ path: '/work/plots/a.png', title: 'Loss by epoch' }])
+  })
+
+  test('finds a file shown by a path under ~ in the home directory', () => {
+    const shown = [{ role: 'assistant' as const, content: [{ type: 'tool_use', id: 'toolu_show', name: SHOW_TOOL, input: { path: '~/plots/a.png' } }] }]
+
+    expect(historyIndex(shown, '/work', '/home/me').get('toolu_show')).toEqual([{ path: '/home/me/plots/a.png' }])
+  })
+})
+
+describe('absolute', () => {
+  test('starts a relative path at the working directory, and leaves an absolute one alone', () => {
+    expect(absolute('plots/a.png', '/work/')).toBe('/work/plots/a.png')
+    expect(absolute('/abs/a.png', '/work')).toBe('/abs/a.png')
+  })
+
+  test('reads a leading ~ as the home directory, as a shell does', () => {
+    expect(absolute('~/plots/a.png', '/work', '/home/me')).toBe('/home/me/plots/a.png')
+    expect(absolute('~/plots/a.png', '/work', '/home/me/')).toBe('/home/me/plots/a.png')
+  })
+
+  test('leaves a ~ that is part of a name, and any ~ where the home directory is not known', () => {
+    expect(absolute('~backup/a.png', '/work', '/home/me')).toBe('/work/~backup/a.png')
+    expect(absolute('shots/~a.png', '/work', '/home/me')).toBe('/work/shots/~a.png')
+    expect(absolute('~/plots/a.png', '/work')).toBe('/work/~/plots/a.png')
+  })
+})
+
+describe('typedPath', () => {
+  test('takes the quotes off a quoted path', () => {
+    expect(typedPath('"/work/a shot.png"')).toBe('/work/a shot.png')
+    expect(typedPath("'/work/a shot.png'")).toBe('/work/a shot.png')
+  })
+
+  test('takes off the backslash a shell puts before a space', () => {
+    expect(typedPath('/work/a\\ shot\\ \\(1\\).png')).toBe('/work/a shot (1).png')
+  })
+
+  test('leaves a plain path as it is, spaces and all', () => {
+    expect(typedPath('/work/a shot.png')).toBe('/work/a shot.png')
   })
 })
 

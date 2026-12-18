@@ -58,7 +58,7 @@ Update with `claude plugin update images@claude-images`, then restart Claude Cod
 
 ## The lightbox
 
-`/image 3` opens image 3, `/image` the latest, `/image plots/loss.png` an image file, and `/image list` lists them. A click on a picture's caption opens it too.
+`/image 3` opens image 3, `/image` the latest, `/image plots/loss.png` an image file, and `/image list` lists them. A click on a picture's caption opens it too. A path is read as a shell would read it: it may start with `~`, sit in quotes, or have a backslash before each space.
 
 The lightbox holds the keyboard while it is open. `ctrl+x` then `tab` hands the keyboard to the prompt and back, with the lightbox left open.
 

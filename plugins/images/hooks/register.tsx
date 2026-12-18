@@ -6,7 +6,7 @@ import type { Settings } from './draw'
 import { LIGHTBOX, clientMessage, drawLightbox, lightboxClosed, openLightbox, takeKey, wheel } from './pane'
 import type { PadMessage } from './pad'
 import { withPictures } from './rows'
-import { IMAGE_FILE, SHOW_TOOL, absolute, fileSource, imagesOf, rowKey, sentImages, titleOf } from './sources'
+import { IMAGE_FILE, SHOW_TOOL, absolute, fileSource, imagesOf, rowKey, sentImages, titleOf, typedPath } from './sources'
 import type { Found } from './sources'
 import type { TapMessage } from './tap'
 
@@ -30,14 +30,19 @@ async function submittedImage($: EngineInterface, id: string) {
   return { mediaType, data }
 }
 
+/** Where a path the person or Claude gave points: `~` is the home directory, a relative one starts at the session's root. */
+const whole = async ($: EngineInterface, path: string) =>
+  absolute(path, await $.session.root().catch(() => ''), await $.env.get('HOME').catch(() => undefined))
+
 async function answerImage($: EngineInterface, args: string) {
   const given = args.trim()
   const wanted = given.toLowerCase()
   if (wanted === 'list') return { text: listing() }
 
   // A file, by its path: shown in the lightbox and numbered like the rest.
-  if (IMAGE_FILE.test(given)) {
-    const path = absolute(given, await $.session.root().catch(() => ''))
+  const file = typedPath(given)
+  if (IMAGE_FILE.test(file)) {
+    const path = await whole($, file)
     const key = `file:${path}`
     await remember($, key, [{ path }])
     const shown = byKey.get(key)?.at(-1)
@@ -108,7 +113,7 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: SHOW_TOOL }, async ($, e) => {
     const given = (e as { path?: unknown }).path
     if (typeof given !== 'string' || !IMAGE_FILE.test(given)) return { deny: 'show_image takes the path of an image file (png, jpg, gif, webp, bmp, tiff, heic).' }
-    const path = absolute(given, await $.session.root().catch(() => ''))
+    const path = await whole($, given)
     // A call without a title still shows its picture: an older conversation's calls have none.
     await remember($, e.tool_use_id, [fileSource(path, titleOf((e as { title?: unknown }).title))])
     const picture = byKey.get(e.tool_use_id)?.at(-1)

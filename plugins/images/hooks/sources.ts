@@ -72,7 +72,20 @@ export const titleOf = (given: unknown) => {
 /** An image file as a source, with its title when it has one. */
 export const fileSource = (path: string, title?: string): Source => (title === undefined ? { path } : { path, title })
 
-export const absolute = (path: string, cwd: string) => (path.startsWith('/') ? path : `${cwd.replace(/\/+$/, '')}/${path}`)
+/**
+ * A path made whole: a leading `~` is the home directory, as a shell reads
+ * it, and a relative path starts at the working directory.
+ */
+export const absolute = (path: string, cwd: string, home?: string) => {
+  const given = home && /^~(\/|$)/.test(path) ? `${home.replace(/\/+$/, '')}${path.slice(1)}` : path
+  return given.startsWith('/') ? given : `${cwd.replace(/\/+$/, '')}/${given}`
+}
+
+/**
+ * A path as a person types it after /image, as they would for a shell: the
+ * quotes around it come off, or the backslash put before each space.
+ */
+export const typedPath = (text: string) => /^(["'])(.*)\1$/.exec(text)?.[2] ?? text.replace(/\\(.)/g, '$1')
 
 /**
  * Every image a loaded conversation holds, keyed as its transcript row is
@@ -89,7 +102,7 @@ export const typedText = (text: string) => {
   return (framed?.[1] ?? text).trim()
 }
 
-export const historyIndex = (messages: readonly ApiMessage[], cwd: string) => {
+export const historyIndex = (messages: readonly ApiMessage[], cwd: string, home?: string) => {
   const index = new Map<string, Source[]>()
   const add = (key: string, sources: Source[]) => {
     if (sources.length > 0) index.set(key, [...(index.get(key) ?? []), ...sources])
@@ -113,7 +126,7 @@ export const historyIndex = (messages: readonly ApiMessage[], cwd: string) => {
         const files = shown ? [input.path] : input.files
         const paths = Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string') : []
         const title = shown ? titleOf(input.title) : undefined
-        add(String(block.id), paths.filter(path => IMAGE_FILE.test(path)).map(path => fileSource(absolute(path, cwd), title)))
+        add(String(block.id), paths.filter(path => IMAGE_FILE.test(path)).map(path => fileSource(absolute(path, cwd, home), title)))
       }
     }
   }
