@@ -48,6 +48,11 @@ export async function remember($: EngineInterface, key: string, sources: Source[
     jobs.push(job)
   }
   const decoded = await Promise.all(jobs)
+  // A file shown again under another title takes the later one: a picture has one number, so one title.
+  decoded.forEach((picture, at) => {
+    const source = sources[at]
+    if (picture !== undefined && source !== undefined && 'path' in source && source.title !== undefined) picture.title = source.title
+  })
   const filed = byKey.get(key) ?? []
   const fresh = decoded.filter((picture): picture is Picture => picture !== undefined && !filed.includes(picture))
   if (fresh.length > 0) byKey.set(key, [...filed, ...fresh])
@@ -71,11 +76,15 @@ export async function picturesFor($: EngineInterface, keys: string[], promptText
   return pictures
 }
 
+/** What a picture is called wherever it is named: its number, its title when it has one, its size. */
+export const nameOf = (picture: Picture) =>
+  [`image ${picture.n}`, ...(picture.title === undefined ? [] : [picture.title]), `${picture.original.width}×${picture.original.height}`].join(' · ')
+
 export const listing = () =>
   catalog.length === 0
     ? 'No images in this conversation yet.'
     : [
-        ...[...catalog].sort((a, b) => a.n - b.n).map(picture => `image ${picture.n} · ${picture.original.width}×${picture.original.height}`),
+        ...[...catalog].sort((a, b) => a.n - b.n).map(nameOf),
         'Open one with /image <number>, or /image for the latest.',
       ].join('\n')
 

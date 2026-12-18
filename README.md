@@ -15,7 +15,7 @@ A Claude Code mod that draws images in the terminal transcript, under the row th
 - **Real pixels** in kitty, Ghostty and Rex, including inside tmux and over ssh.
 - **Block symbols everywhere else:** each cell picks the closest of 24 block glyphs and two colours, so shapes and colour survive in any truecolor terminal.
 - **Claude knows you see them.** A line in the system prompt says the images are drawn for you, so Claude refers to them by number instead of saying it can't show one.
-- **Claude can show you a file.** The `show_image` tool draws an image file under its call without Claude reading it, so the picture costs no context.
+- **Claude can show you a file.** The `show_image` tool draws an image file under its call without Claude reading it, so the picture costs no context. Claude gives each one a title, which is its caption (`image 3 · Loss by epoch · 1200×800`) and its name in `/image list` and in the lightbox.
 - **A lightbox:** `/image N`, or a click on a caption, opens a picture big. Step through the conversation's pictures, zoom toward the pointer with the wheel or trackpad, drag to pan.
 
 Without it, Claude Code shows only this:

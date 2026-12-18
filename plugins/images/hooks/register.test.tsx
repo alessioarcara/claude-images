@@ -974,7 +974,7 @@ test('show_image draws the file under its call and tells Claude its number', asy
   const ran = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_show', path: '/work/shot.png' })
   const ui = await showRow($, 'toolu_show')
 
-  expect(ran.result).toBe('Shown to the person as image 1 (2×2), under this call. /image 1 opens it.')
+  expect(ran.result).toBe('Shown to the person as image 1 · 2×2, under this call. /image 1 opens it.')
   expect(await ui.find({ type: 'Raster' })).toBeDefined()
   expect(runs.find(run => run.argv[0] === 'magick')?.argv).toContain('/work/shot.png')
 })
@@ -984,8 +984,40 @@ test('show_image takes a path under ~, the home directory', async ($, on) => {
 
   const ran = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_show', path: '~/plots/a.png' })
 
-  expect(ran.result).toBe('Shown to the person as image 1 (2×2), under this call. /image 1 opens it.')
+  expect(ran.result).toBe('Shown to the person as image 1 · 2×2, under this call. /image 1 opens it.')
   expect(runs.find(run => run.argv[0] === 'magick')?.argv).toContain('/home/me/plots/a.png')
+})
+
+test('show_image names the picture by its title: to Claude, in its caption, in the list and in the lightbox', async ($, on) => {
+  world(on)
+
+  const ran = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_show', path: '/work/shot.png', title: 'Loss by epoch' })
+  const row = await showRow($, 'toolu_show')
+  const listed = await runImage($, 'list')
+  await runImage($, '1')
+  const lightbox = await mountLightbox($)
+
+  expect(ran.result).toBe('Shown to the person as image 1 · Loss by epoch · 2×2, under this call. /image 1 opens it.')
+  expect(await row.find({ type: 'Text', text: 'image 1 · Loss by epoch · 2×2 · /image 1' })).toBeDefined()
+  expect(JSON.stringify(listed)).toContain('image 1 · Loss by epoch · 2×2')
+  expect(await lightbox.find({ type: 'Text', text: 'Loss by epoch' })).toBeDefined()
+})
+
+test('show_image keeps a title to one short line', async ($, on) => {
+  world(on)
+
+  const ran = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_show', path: '/work/shot.png', title: `  Loss\nby epoch ${'x'.repeat(80)}` })
+
+  expect(ran.result).toContain(`image 1 · Loss by epoch ${'x'.repeat(45)}… · 2×2`)
+})
+
+test('a picture shown again under another title takes the later one', async ($, on) => {
+  world(on)
+
+  await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_first', path: '/work/shot.png', title: 'Before' })
+  const again = await $.tool.run({ tool: SHOW_TOOL, tool_use_id: 'toolu_again', path: '/work/shot.png', title: 'After' })
+
+  expect(again.result).toContain('image 1 · After · 2×2')
 })
 
 test('show_image refuses a file that is no image, and decodes nothing', async ($, on) => {

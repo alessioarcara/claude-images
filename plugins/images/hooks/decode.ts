@@ -18,7 +18,8 @@ export type Decoded = {
   fit?: string
 }
 
-export type Picture = Decoded & { n: number }
+/** A picture of the conversation: its number, and the title Claude showed it under, when it gave one. */
+export type Picture = Decoded & { n: number; title?: string }
 
 // The pixel copy kept for cells: 480 across covers 120 columns of symbols.
 export const CELL_SOURCE = '480'
