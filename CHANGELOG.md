@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0 (2026-12-18)
+
+- `/image` and `show_image` read a path as a shell would. A path under `~` opens the file in your home directory; before, `/image ~/shots/a.png` looked for `~/shots/a.png` inside the working directory and answered that it could not be read as an image. `/image` also takes a path in quotes, or with a backslash before each space; before, a quoted path was not taken for a file at all. `~user/…` stays as it is.
+
 ## 0.5.0 (2026-12-17)
 
 - A picture Claude shows with `show_image` has a title: the tool asks for one, a few words on what the picture is. It is in the caption under the picture, in `/image list` and in the lightbox's header, and Claude is told to name a picture by number and title. Before, five pictures in a row were `image 1` to `image 5` and nothing said which was which. Titles come back on `--resume`; pictures you paste and the ones tools return have none.
